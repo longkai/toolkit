@@ -1,0 +1,2 @@
+# Manual-only packages: brew sync never installs, upgrades, prunes, or records them.
+cask "wireshark-app"
