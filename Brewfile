@@ -44,3 +44,7 @@ elsif OS.linux?
   linux = File.expand_path("Brewfile.linux", __dir__)
   instance_eval(File.read(linux), linux) if File.exist?(linux)
 end
+
+# --- brew-sync managed entries ---
+brew "duf"
+brew "git-delta"
