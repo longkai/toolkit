@@ -24,7 +24,6 @@ brew "carapace"
 # Simple, fast and user-friendly alternative to find
 brew "fd"
 # Syntax-highlighting pager for git and diff output
-brew "git-delta"
 # Kubernetes package manager
 brew "helm"
 #Kubernetes command-line interface
