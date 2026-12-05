@@ -85,9 +85,40 @@ $env.config.completions.persistent_menus = true
 # 例：`kubectl get po -o json | from json` 后，直接 `$ans.last | get items.metadata.name`
 $env.config.max_last_result_size = 10mb
 
+# 历史文件写到 $nu.data-dir（XDG_DATA_HOME），而不是默认的配置目录：
+# 本仓库的 nushell/ 会被符号链接成 ~/.config/nushell，默认历史路径会把历史写进仓库工作区，
+# 也容易被 Containerfile 的 `ADD nushell` 带进本地构建的镜像。
+$env.config.history.path = ($nu.data-dir | path join "history.txt")
+
 # starship 提示符由 env.nu 写入 vendor autoload 目录，启动时自动加载，这里无需 use。
 
 use std/clip
 
 # in ./scripts dir
 use mod.nu *
+
+# brew uninstall/remove/rm 后，把对应条目从 Brewfile 删除并 commit/push。
+# 即使 brew 非零退出（例如部分包卸载成功），也先尝试记录。
+# 只拦截这三个子命令，brew install/list/bundle 等仍走外部 Homebrew。
+# 需要跳过记录时用 ^brew uninstall。
+def --wrapped "brew uninstall" [...args] {
+    let result = (^brew uninstall ...$args | complete)
+    if $result.stdout != "" { print -n $result.stdout }
+    if $result.stderr != "" { print -e -n $result.stderr }
+
+    let skip = ($args | any {|a| $a == "--help" or $a == "-h" or $a == "--dry-run" or $a == "-n" })
+    if not $skip {
+        try {
+            brew record-uninstall
+        } catch {|err|
+            let msg = ($err.msg? | default 'unknown error')
+            print -e $"brew-sync: could not record removal: ($msg)"
+        }
+    }
+
+    if $result.exit_code != 0 {
+        error make {msg: $"brew uninstall failed with exit code ($result.exit_code)"}
+    }
+}
+def --wrapped "brew remove" [...args] { brew uninstall ...$args }
+def --wrapped "brew rm" [...args] { brew uninstall ...$args }

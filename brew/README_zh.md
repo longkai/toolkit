@@ -1,150 +1,162 @@
 # Homebrew 跨平台同步
 
-用「拆分式 `Brewfile` + Git」在 **macOS** 与 **Linux** 之间同步 Homebrew 软件，并可选每日定时器，只做安全的「拉取 + 安装」。
+在多台 macOS / Linux 机器之间同步**显式安装**的 Homebrew 软件。Brewfile 是唯一真源；依赖由 Homebrew 自动解析，既不记录也不删除；不锁定版本。
 
 [English](README.md)
 
-## 为什么要拆分文件？
+## 工作方式
 
-Linux 上的 Homebrew（Linuxbrew）**不支持 `cask` 和 `mas`**——它们是 macOS 独有的（图形 App / Mac App Store）。命令行 `formula` 则大多两平台通用。因此按职责拆分：
+`brew sync` 五步：
+
+1. 在任何会改动环境的 `brew` 命令之前，快照 `brew list --installed-on-request`（macOS 还包括 `brew list --cask`）。
+2. `git pull --rebase` 拉取 Brewfile 分支。
+3. 把上次同步后新装的包追加到对应 Brewfile（共享或平台专属），commit/push。只记录显式安装的包，依赖不记录。
+4. `brew bundle install`（安装 + 升级），然后只卸载“上次 Brewfile 有、这次被显式删除”的包。
+5. `brew cleanup` 清理旧版本/缓存，更新本机 baseline。
+
+本机状态在 `$XDG_STATE_HOME/brew-sync`（默认 `~/.local/state/brew-sync`），不是仓库文件。
+
+明确不使用：`brew bundle cleanup`（会删除 Brewfile 补集）、记录依赖、版本锁定、按“包不存在”自动删除。
+
+## 源文件布局
+
+Brewfile 放在独立的 `brew-state` 分支，用单独 worktree 检出：
+
+```sh
+git fetch origin brew-state
+git worktree add ~/.local/share/brew-sync/repo brew-state
+```
+
+如果分支还不存在（第一台机器）：
+
+```sh
+mkdir -p ~/.local/share/brew-sync
+git worktree add --orphan -b brew-state ~/.local/share/brew-sync/repo
+cp brew/Brewfile brew/Brewfile.macos brew/Brewfile.linux ~/.local/share/brew-sync/repo/
+git -C ~/.local/share/brew-sync/repo add .
+git -C ~/.local/share/brew-sync/repo commit -m 'init brew-state'
+git -C ~/.local/share/brew-sync/repo push -u origin brew-state
+```
+
+`brew/sync.nu` 在真实 sync 或安装 timer 时，如果 worktree 不存在，会从
+`origin/brew-state` 自动创建；`brew plan` 仍然只读，只报告缺失。只有需要换路径时才设置 `BREW_SYNC_REPO`。
+
+`main` 上的这些 Brewfile 只作为首次 bootstrap 的种子。worktree 建好后，编辑 worktree；`main` 下 `brew/` 的副本不被 `brew sync` 使用，不要改。
+
+## 平台文件
 
 | 文件 | 内容 | 生效平台 |
 |------|------|----------|
-| `Brewfile` | 共用 formula/tap + 按平台条件加载子文件 | macOS 和 Linux（入口） |
-| `Brewfile.macos` | `cask`、`mas`、macOS 专属 formula | macOS |
+| `Brewfile` | 共享 formula + 按平台加载子文件 | macOS 和 Linux |
+| `Brewfile.macos` | macOS 专属 formula + cask | macOS |
 | `Brewfile.linux` | Linux 专属 formula | Linux |
 
-入口 `Brewfile` 本质是 Ruby，用 `OS.mac?` / `OS.linux?` 判断后 `instance_eval` 只加载匹配的子文件，因此**两平台用同一条安装命令**，Linux 会自动忽略 cask。
+`Brewfile` 是 Ruby，只加载当前平台文件。cask 仅 macOS；Linux 完全看不到 `Brewfile.macos`。
 
-## 安装 / 应用
+`brew sync` 收录新 formula 时会读取 `brew info --json=v2` 的 OS requirements：要求 `macos` 或 `linux` 的 formula 写入对应平台文件；没有 OS 要求的写入共享 `Brewfile`。新 cask 总是写入 `Brewfile.macos`。
 
-```sh
-brew bundle install --file=brew/Brewfile
+## 命令
+
+```nu
+brew sync                   # 应用 Brewfile
+brew plan                   # 只读计划（brew sync --dry-run）
+brew sync --install-timer   # 安装/更新用户定时器后退出
+brew sync --uninstall-timer # 卸载用户定时器后退出
+brew uninstall PKG          # 卸载 + 删除 Brewfile 条目 + commit/push
 ```
 
-或用辅助脚本（会先 `git pull --ff-only`）：
+`help brew sync`、`help brew plan`、`help brew record-uninstall` 会列出完整参数、默认值和示例；这些帮助来自 `nushell/scripts/brew.nu` 和 `brew/sync.nu` 里的 Nushell 文档注释。
 
-```sh
-nu brew/sync.nu apply
-# 或作为模块导入：use brew/sync.nu ; sync apply
+- `brew install X`：下一次 `brew sync` 自动收录。
+- `brew uninstall X`、`brew remove X`、`brew rm X`：在 Nu 中被拦截；先执行真正的卸载，成功后删除声明并推送。其他 `brew` 子命令仍走外部 Homebrew。用 `^brew uninstall X` 可绕过记录。
+- 删除会传播：其他机器看到条目从 Brewfile 消失，只 prune 这个显式管理的条目。
+
+临时包：不特殊处理。如果只想安装、不想记录，用 Homebrew 原生 `brew install --as-dependency X`；它不是 `installed_on_request`，`brew sync` 会忽略。
+
+## cask
+
+cask 只在 macOS 管理，写在 `Brewfile.macos`；新增 cask 用同样的快照/baseline 逻辑自动收录。cask 安装可能弹 sudo 或 GUI 交互；失败会让 `brew bundle install` 非零退出，本轮在 prune/state 保存前中止，下次重试。`mas` 不管理。
+
+## 定时器
+
+两个定时器都执行 `brew/sync.nu sync`，日常不需要手动跑。
+
+在任一平台安装/卸载用户级定时器：
+
+```nu
+brew sync --install-timer
+brew sync --install-timer --timer-interval 6hr
+brew sync --uninstall-timer
 ```
 
-若还想**升级**已安装的软件（apply + `brew update` + `brew upgrade` + `brew cleanup`）：
+不传 `--timer-interval` 时默认 1hr 一次；timer 按 interval 重复运行：Linux 激活后 5 分钟先跑一次，macOS 在第一个 interval 后运行。最小 `1min`。Linux 用 `OnActiveSec` + `OnUnitActiveSec`，带 10 分钟 jitter（更短的 interval 会按比例缩小）；macOS 用 `StartInterval`，没有原生 jitter。
+
+timer 操作不会顺带执行 sync；安装是幂等的，卸载只删除 systemd unit / LaunchAgent，不动本地状态和 Brewfile。下面的手工步骤等价，便于检查或定制。
+
+### Linux（systemd user timer）
 
 ```sh
-nu brew/sync.nu upgrade
+# 1. 复制后在“已安装副本”里替换 __REPO__（不要改 tracked 文件）
+mkdir -p ~/.config/systemd/user
+cp brew/systemd/brew-sync.service brew/systemd/brew-sync.timer ~/.config/systemd/user/
+$EDITOR ~/.config/systemd/user/brew-sync.service
+
+# 2. 启用
+systemctl --user daemon-reload
+systemctl --user enable --now brew-sync.timer
+
+# 3. 无头 / 无登录会话：
+loginctl enable-linger "$USER"
+
+# 日志
+journalctl --user -u brew-sync -f
+systemctl --user list-timers brew-sync.timer
 ```
 
-这里的 `brew cleanup` 只清理**旧版本残留和下载缓存**——它不是 `brew bundle --cleanup`，绝不会卸载你正在用的软件。
+service 有 30 分钟超时，日志进 user journal；脚本自己默认使用数据 worktree，并设置 `GIT_TERMINAL_PROMPT=0`；timer 有 10 分钟随机延迟，避免多台机器同时 push。
 
-`brew bundle install` 是**幂等**的：只装缺的、已装的跳过，可反复安全执行。
-
-> **危险 — `--cleanup`：** `brew bundle install --cleanup` 会**卸载**清单里没列出的软件。这里刻意**不使用**它。只有当你确实想让 Brewfile 成为唯一事实来源时，才手动加上。
-
-## 日常同步循环（新增一个软件）
-
-在某台机器装了新东西时：
+### macOS（launchd agent）
 
 ```sh
-brew install ripgrep                 # 1. 正常安装
-
-# 2. 记录到对应文件：
-#    - 跨平台命令行工具  -> brew/Brewfile
-#    - macOS 专属 cask/mas -> brew/Brewfile.macos
-#    - Linux 专属 formula  -> brew/Brewfile.linux
-echo 'brew "ripgrep"' >> brew/Brewfile        # 最简单的手动方式
-# ...或运行 `nu brew/sync.nu dump` 后整理草稿（见下）
-
-git add brew/ && git commit -m "add ripgrep" && git push   # 3. 提交
-```
-
-在另一台机器：
-
-```sh
-git pull
-brew bundle install --file=brew/Brewfile      # 装上新软件
-```
-
-### `sync.nu dump` —— 导出当前软件供整理
-
-```sh
-nu brew/sync.nu dump
-```
-
-- macOS 上会用当前的 **cask + mas** 覆盖写入 `Brewfile.macos`（安全，因为它们本就 macOS 专属）。
-- **formula + tap** 会写入 `Brewfile.<os>.draft` 草稿。Homebrew 无法判断某个 formula 是否跨平台，所以由**你**决定：把通用的移进 `Brewfile`，平台专属的留在 `Brewfile.<os>`，然后删掉草稿并提交。
-
-## 自动同步（半自动，可选）
-
-定时器跑 `sync.nu upgrade`——`git pull --ff-only` + `brew bundle install` + `brew update` + `brew upgrade` + `brew cleanup`，因此定时运行会安装新声明的软件、把已装软件升级到最新版，并清理旧版本/缓存。它仍然**绝不卸载**正在使用的软件（`brew cleanup` ≠ `brew bundle --cleanup`）。导出/提交刻意保持手动（自动 dump 会破坏拆分结构，并在两台机器间制造 git 冲突）。
-
-> 如果你希望定时器只安装、不自动升级，把定时器的参数从 `upgrade` 改回 `apply` 即可（launchd 的 `ProgramArguments` / systemd 的 `ExecStart`）。
-
-> **绝不用 root：** Homebrew 拒绝以 root 运行。请使用下面的**用户级** launchd agent / systemd *user* timer，不要用系统级/root 调度器，也不要 `sudo`。
-
-### macOS —— launchd（不要用 cron）
-
-现代 macOS 上 `cron` 已弃用，且常因 Full Disk Access（TCC）限制静默失败。请改用用户域的 **LaunchAgent**。
-
-```sh
-# 1. 编辑 plist：把 __REPO__ 换成本仓库绝对路径，
-#    把 __HOME__ 换成你的 home 目录（如 /Users/kennylong）。
+# 1. 复制后在已安装副本里替换 __NU__、__REPO__、__HOME__
 cp brew/launchd/io.kennylong.brew-sync.plist ~/Library/LaunchAgents/
+$EDITOR ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
 
 # 2. 加载
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
-# 旧版 macOS：launchctl load ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
 
 # 查看 / 日志
 launchctl print gui/$(id -u)/io.kennylong.brew-sync | grep -i state
 tail -f ~/Library/Logs/brew-sync.log
 ```
 
-卸载：
+`__NU__` 必须是绝对路径（Apple Silicon `/opt/homebrew/bin/nu`，Intel `/usr/local/bin/nu`）；launchd 不会用 job 的 `PATH` 解析 `argv[0]`。
 
-```sh
-launchctl bootout gui/$(id -u)/io.kennylong.brew-sync
-rm ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
-```
+两个定时器都不能用 root 运行，Homebrew 拒绝 root。
 
-### Linux —— systemd user timer
+## 限制
 
-```sh
-# 1. 编辑 brew-sync.service：把 __REPO__ 换成本仓库绝对路径。
-mkdir -p ~/.config/systemd/user
-cp brew/systemd/brew-sync.service brew/systemd/brew-sync.timer ~/.config/systemd/user/
+- `brew list --installed-on-request` 看不到来自未信任 tap 的 formula（例如本机的 `buf`、`dagger`、`kubelogin`）。需要时信任该 tap，或手动加入这些条目。
+- 平台自动分类依赖 formula 显式声明 OS requirements。没有声明但实际只支持一个平台的 formula 会进共享 Brewfile；需要手动移到平台文件。
+- cask 仅 macOS，可能弹 sudo/GUI 交互；安装失败会报告，但不会推进 baseline。
+- `mas` 不管理：App Store 操作需要 Apple ID 登录，不适合无人值守同步。
+- 不锁定版本；每台机器对齐到当前可用的最新版本。
 
-# 2. 启用
-systemctl --user daemon-reload
-systemctl --user enable --now brew-sync.timer
+## 失败行为
 
-# 3. 无头 / 无活动登录会话？让 user 服务无需登录也能运行：
-loginctl enable-linger "$USER"
-
-# 查看 / 日志
-systemctl --user list-timers brew-sync.timer
-tail -f ~/.local/state/brew-sync.log
-```
-
-卸载：
-
-```sh
-systemctl --user disable --now brew-sync.timer
-rm ~/.config/systemd/user/brew-sync.{service,timer}
-systemctl --user daemon-reload
-```
-
-service 在运行前会执行 `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"`，因为 systemd 单元启动时环境很干净，否则找不到 `brew`。
+- push 失败留下的本地 commit，会在下一次 sync 开始时补推。
+- `git pull` 或 `brew bundle install` 失败时，本轮停止且不推进 baseline；下次重试。显式 prune 失败只记录警告，不阻塞本轮后续步骤。
+- 冲突停止同步，按普通 Git 冲突解决。
+- worktree 除 Brewfile 外必须干净；请使用独立 worktree。
+- 每台机器有本地锁，避免同机并发 sync。
 
 ## 文件说明
 
 ```
 brew/
-├── Brewfile          # 入口：共用 formula/tap + 按 OS 条件加载
-├── Brewfile.macos    # cask / mas / macOS 专属 formula
-├── Brewfile.linux    # Linux 专属 formula
-├── sync.nu           # apply（拉取+安装）/ upgrade（+升级+清理）/ dump —— nushell
-
-├── launchd/          # macOS LaunchAgent（用户域）
-└── systemd/          # Linux user timer + service
+├── sync.nu           # 五步同步 + record-uninstall（Nushell）
+├── launchd/          # macOS LaunchAgent
+└── systemd/          # Linux user service + timer
 ```
+
+`Brewfile`、`Brewfile.macos`、`Brewfile.linux` 的实时版本位于 `brew-state` 分支的 worktree。`main` 下 `brew/` 的副本只用于首次 bootstrap；worktree 建好后不要改。

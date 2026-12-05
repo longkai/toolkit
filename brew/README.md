@@ -1,150 +1,212 @@
 # Homebrew Cross-Platform Sync
 
-Keep the same set of Homebrew packages in sync between **macOS** and **Linux** using a split `Brewfile` + Git, with an optional daily timer that only *pulls and installs*.
+Keep the same set of **explicitly installed** Homebrew packages across macOS and
+Linux. The Brewfile is the single source of truth; Homebrew resolves dependencies
+and they are never recorded or pruned. Versions are not pinned.
 
 [中文文档](README_zh.md)
 
-## Why split files?
+## How it works
 
-Homebrew on Linux (Linuxbrew) **does not support `cask` or `mas`** — those are macOS-only (GUI apps / Mac App Store). Command-line `formula`e are largely shared across both platforms. So the files are split by responsibility:
+`brew sync` runs five steps:
+
+1. Snapshot `brew list --installed-on-request` (and `brew list --cask` on macOS)
+   before any mutating `brew` command.
+2. Pull the Brewfile branch with `git pull --rebase`.
+3. Append packages installed since the last sync to the matching Brewfile
+   (shared or platform-specific) and commit/push. Only explicit packages are
+   recorded; dependencies are not.
+4. `brew bundle install` (install + upgrade), then uninstall only packages that
+   were in the previous Brewfile and were explicitly removed.
+5. `brew cleanup` old versions/caches, then save the local baseline.
+
+Local state lives in `$XDG_STATE_HOME/brew-sync` (default
+`~/.local/state/brew-sync`). It is not a repository file.
+
+Never used: `brew bundle cleanup` (deletes the complement of the Brewfile),
+dependency recording, version pinning, or automatic deletion based on a package
+being absent.
+
+## Source layout
+
+The Brewfiles live on a dedicated `brew-state` branch, checked out in a separate
+worktree:
+
+```sh
+git fetch origin brew-state
+git worktree add ~/.local/share/brew-sync/repo brew-state
+```
+
+First machine, if the branch does not exist yet:
+
+```sh
+mkdir -p ~/.local/share/brew-sync
+git worktree add --orphan -b brew-state ~/.local/share/brew-sync/repo
+cp brew/Brewfile brew/Brewfile.macos brew/Brewfile.linux ~/.local/share/brew-sync/repo/
+git -C ~/.local/share/brew-sync/repo add .
+git -C ~/.local/share/brew-sync/repo commit -m 'init brew-state'
+git -C ~/.local/share/brew-sync/repo push -u origin brew-state
+```
+
+`brew/sync.nu` creates that worktree from `origin/brew-state` when it is
+missing during a real sync or timer install. `brew plan` stays read-only and
+reports the missing worktree. Set `BREW_SYNC_REPO` only to use a different path.
+
+The main checkout keeps these Brewfiles only as bootstrap seeds. After the
+worktree is initialized, edit the worktree; the copies under `brew/` on `main`
+are not used by `brew sync` and must not be edited.
+
+## Platform files
 
 | File | Contents | Loaded on |
 |------|----------|-----------|
-| `Brewfile` | Shared formulae/taps + conditional include of the platform file | macOS & Linux (entry point) |
-| `Brewfile.macos` | `cask`, `mas`, macOS-only formulae | macOS |
+| `Brewfile` | Shared formulae + conditional include | macOS & Linux |
+| `Brewfile.macos` | macOS-only formulae + casks | macOS |
 | `Brewfile.linux` | Linux-only formulae | Linux |
 
-The entry `Brewfile` is evaluated as Ruby and uses `OS.mac?` / `OS.linux?` to `instance_eval` only the matching sub-file, so **the same install command works on both platforms** and Linux silently ignores casks.
+`Brewfile` is evaluated as Ruby and includes only the current platform's file.
+Casks are macOS-only; Linuxbrew ignores `Brewfile.macos` entirely.
 
-## Install / apply
+When `brew sync` records a new formula, it reads `brew info --json=v2` and
+checks the formula's OS requirements. A formula that requires `macos` or `linux`
+goes to that platform file; a formula without an OS requirement goes to the
+shared `Brewfile`. New casks always go to `Brewfile.macos`.
 
-```sh
-brew bundle install --file=brew/Brewfile
+## Commands
+
+```nu
+brew sync                   # apply the Brewfile
+brew plan                   # read-only plan (brew sync --dry-run)
+brew sync --install-timer   # install/update the user timer and exit
+brew sync --uninstall-timer # remove the user timer and exit
+brew uninstall PKG          # uninstall + remove the Brewfile entry + commit/push
 ```
 
-Or via the helper (also does a `git pull --ff-only` first):
+Run `help brew sync`, `help brew plan`, and `help brew record-uninstall` for
+flags, defaults, and examples. Those help pages are generated from the Nushell
+doc comments in `nushell/scripts/brew.nu` and `brew/sync.nu`.
 
-```sh
-nu brew/sync.nu apply
-# or, as a module: use brew/sync.nu ; sync apply
+- `brew install X` is recorded automatically at the next `brew sync`.
+- `brew uninstall X`, `brew remove X`, and `brew rm X` are intercepted inside
+  Nushell: the real uninstall runs first, then the declaration is removed and
+  pushed. Other `brew` subcommands stay external. Use `^brew uninstall X` to
+  bypass recording.
+- Deletions propagate because other machines see the entry disappear from the
+  Brewfile and prune only that explicitly managed entry.
+
+Temporary packages: no special mechanism. If a package should be installed but
+not recorded, use Homebrew's native `brew install --as-dependency X`; it is not
+`installed_on_request`, so `brew sync` ignores it.
+
+## Casks
+
+Casks are managed on macOS only, in `Brewfile.macos`. New casks are recorded by
+the same snapshot/baseline logic. Cask installs may prompt for sudo or GUI
+interaction. A failed cask makes `brew bundle install` exit nonzero, so the sync
+stops before prune and state save; the next run retries. `mas` is not managed.
+
+## Timers
+
+Both timers run `brew/sync.nu sync`; no manual sync is needed.
+
+Install or remove the user timer on either OS with:
+
+```nu
+brew sync --install-timer
+brew sync --install-timer --timer-interval 6hr
+brew sync --uninstall-timer
 ```
 
-To also **upgrade** already-installed packages (apply + `brew update` + `brew upgrade` + `brew cleanup`):
+Without `--timer-interval`, the default interval is 1 hour. The timer repeats
+every interval: Linux runs 5 minutes after activation, macOS after the first
+interval. The minimum is `1min`. Linux uses `OnActiveSec` + `OnUnitActiveSec`
+with 10-minute jitter (scaled down for shorter intervals); macOS uses
+`StartInterval` and has no native jitter.
+
+The timer action does not run a sync. Installation is idempotent; uninstall
+removes only the systemd units or LaunchAgent, not local state or Brewfiles.
+The manual steps below are equivalent and useful for inspection or customization.
+
+### Linux (systemd user timer)
 
 ```sh
-nu brew/sync.nu upgrade
+# 1. Copy, then replace __REPO__ in the installed copy (not the tracked file).
+mkdir -p ~/.config/systemd/user
+cp brew/systemd/brew-sync.service brew/systemd/brew-sync.timer ~/.config/systemd/user/
+$EDITOR ~/.config/systemd/user/brew-sync.service
+
+# 2. Enable
+systemctl --user daemon-reload
+systemctl --user enable --now brew-sync.timer
+
+# 3. Headless / no login session:
+loginctl enable-linger "$USER"
+
+# Logs
+journalctl --user -u brew-sync -f
+systemctl --user list-timers brew-sync.timer
 ```
 
-`brew cleanup` here only prunes **old versions and stale download caches** — it is *not* `brew bundle --cleanup` and never uninstalls a package you currently use.
+The service has a 30-minute timeout and logs to the user journal; the script
+defaults to the data worktree and sets `GIT_TERMINAL_PROMPT=0` itself. The
+timer adds a 10-minute randomized delay so machines do not push at the same
+moment.
 
-`brew bundle install` is **idempotent**: it installs only what's missing and skips what's already there, so it's safe to run repeatedly.
-
-> **Danger — `--cleanup`:** `brew bundle install --cleanup` will **uninstall** anything not listed in the Brewfile. It is intentionally **not** used here. Only add it manually if you truly want the Brewfile to be the single source of truth.
-
-## Daily sync loop (adding a new package)
-
-When you install something new on one machine:
+### macOS (launchd agent)
 
 ```sh
-brew install ripgrep                 # 1. install as usual
-
-# 2. record it in the right file:
-#    - cross-platform CLI tool  -> brew/Brewfile
-#    - macOS-only cask/mas       -> brew/Brewfile.macos
-#    - Linux-only formula        -> brew/Brewfile.linux
-echo 'brew "ripgrep"' >> brew/Brewfile        # quick manual way
-# ...or run `nu brew/sync.nu dump` and curate the draft (see below)
-
-git add brew/ && git commit -m "add ripgrep" && git push   # 3. publish
-```
-
-On the other machine:
-
-```sh
-git pull
-brew bundle install --file=brew/Brewfile      # installs the new package
-```
-
-### `sync.nu dump` — export current packages for curation
-
-```sh
-nu brew/sync.nu dump
-```
-
-- On macOS it overwrites `Brewfile.macos` with your current **casks + mas** apps (safe — those are macOS-only).
-- It writes **formulae + taps** to a `Brewfile.<os>.draft` file. Homebrew can't tell whether a formula is cross-platform, so **you** decide: move shared ones into `Brewfile`, keep platform-only ones in `Brewfile.<os>`, then delete the draft and commit.
-
-## Automatic sync (semi-automatic, optional)
-
-The timers run `sync.nu upgrade` — `git pull --ff-only` + `brew bundle install` + `brew update` + `brew upgrade` + `brew cleanup` — so scheduled runs install newly-declared packages, bump installed ones to their latest versions, and prune old versions/caches. It still **never uninstalls** an in-use package (`brew cleanup` ≠ `brew bundle --cleanup`). Export/commit stays manual on purpose (auto-dumping would break the split structure and cause git conflicts between machines).
-
-> If you'd rather the timer only install (no auto-upgrade), change the timer's argument from `upgrade` back to `apply` (launchd `ProgramArguments` / systemd `ExecStart`).
-
-> **Never as root:** Homebrew refuses to run as root. Use the **user-level** launchd agent / systemd *user* timer below — never a system-wide/root scheduler, and never `sudo`.
-
-### macOS — launchd (not cron)
-
-On modern macOS `cron` is deprecated and often fails silently due to Full Disk Access (TCC) restrictions. Use a **LaunchAgent** in your user domain instead.
-
-```sh
-# 1. Edit the plist: replace __REPO__ with this repo's absolute path,
-#    and __HOME__ with your home dir (e.g. /Users/kennylong).
+# 1. Copy, then replace __NU__, __REPO__, and __HOME__ in the installed copy.
 cp brew/launchd/io.kennylong.brew-sync.plist ~/Library/LaunchAgents/
+$EDITOR ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
 
-# 2. Load it
+# 2. Load
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
-# older macOS: launchctl load ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
 
 # Check / logs
 launchctl print gui/$(id -u)/io.kennylong.brew-sync | grep -i state
 tail -f ~/Library/Logs/brew-sync.log
 ```
 
-Uninstall:
+`__NU__` must be an absolute path (`/opt/homebrew/bin/nu` on Apple Silicon,
+`/usr/local/bin/nu` on Intel); launchd does not resolve `argv[0]` through the
+job's `PATH`.
 
-```sh
-launchctl bootout gui/$(id -u)/io.kennylong.brew-sync
-rm ~/Library/LaunchAgents/io.kennylong.brew-sync.plist
-```
+Never run either timer as root: Homebrew refuses to run as root.
 
-### Linux — systemd user timer
+## Limitations
 
-```sh
-# 1. Edit brew-sync.service: replace __REPO__ with this repo's absolute path.
-mkdir -p ~/.config/systemd/user
-cp brew/systemd/brew-sync.service brew/systemd/brew-sync.timer ~/.config/systemd/user/
+- `brew list --installed-on-request` ignores formulae from untrusted taps (for
+  example `buf`, `dagger`, `kubelogin` on this machine). Trust the tap or add
+  those entries manually.
+- Automatic platform classification depends on explicit formula OS
+  requirements. A formula without one that only works on one OS is recorded in
+  the shared Brewfile; move it to the platform file manually.
+- Casks are macOS-only and may prompt for sudo/GUI interaction. Failed cask
+  installs are reported but do not advance the baseline.
+- `mas` is not managed: App Store operations require an Apple ID session and are
+  not suitable for unattended sync.
+- Versions are not pinned; each machine converges to the latest available
+  version of the declared package set.
 
-# 2. Enable
-systemctl --user daemon-reload
-systemctl --user enable --now brew-sync.timer
+## Failure behavior
 
-# 3. Headless / no active login session? Let user services run without login:
-loginctl enable-linger "$USER"
-
-# Check / logs
-systemctl --user list-timers brew-sync.timer
-tail -f ~/.local/state/brew-sync.log
-```
-
-Uninstall:
-
-```sh
-systemctl --user disable --now brew-sync.timer
-rm ~/.config/systemd/user/brew-sync.{service,timer}
-systemctl --user daemon-reload
-```
-
-The service does `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"` before running, because a systemd unit starts with a minimal environment and wouldn't otherwise find `brew`.
+- A local commit left by a failed push is retried at the start of the next sync.
+- A failed `git pull` or `brew bundle install` stops the run before the baseline
+  is advanced; the next run retries. A failed explicit prune is logged and does
+  not block the rest of the run.
+- Conflicts stop the sync; resolve them like normal Git conflicts.
+- The worktree must be clean outside the Brewfiles. Use the dedicated worktree.
+- A per-machine lock prevents concurrent syncs on the same host.
 
 ## Files
 
 ```
 brew/
-├── Brewfile          # entry: shared formulae/taps + OS-conditional include
-├── Brewfile.macos    # casks / mas / macOS-only formulae
-├── Brewfile.linux    # Linux-only formulae
-├── sync.nu           # apply (pull+install) / upgrade (+ upgrade+cleanup) / dump — nushell
-
-├── launchd/          # macOS LaunchAgent (user domain)
-└── systemd/          # Linux user timer + service
+├── sync.nu           # five-step sync + record-uninstall (Nushell)
+├── launchd/          # macOS LaunchAgent
+└── systemd/          # Linux user service + timer
 ```
+
+The live `Brewfile`, `Brewfile.macos`, and `Brewfile.linux` files live on the
+`brew-state` branch worktree. The copies under `brew/` on `main` are bootstrap
+seeds only; do not edit them after the worktree is initialized.
