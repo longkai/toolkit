@@ -156,6 +156,40 @@ tail -f ~/Library/Logs/brew-sync.log
 - `mas` 不管理：App Store 操作需要 Apple ID 登录，不适合无人值守同步。
 - 不锁定版本；每台机器对齐到当前可用的最新版本。
 
+## 状态与健康检查
+
+本机状态在 `${XDG_STATE_HOME:-$HOME/.local/state}/brew-sync/state.json`，每台机器一份，不进 Git。
+
+- `formulae` / `casks`：上一次成功同步时的 installed-on-request baseline
+- `applied_formulae` / `applied_casks`：那次同步应用的 Brewfile 集合
+
+`state.json` 缺失或过旧，通常说明上一次同步没有完整跑完；先看日志，不要手改。想看下一步会做什么，用只读的 `brew plan`。
+
+日志：
+
+```sh
+# Linux
+journalctl --user -u brew-sync -f
+# user journal 不可用时：
+systemctl --user status brew-sync.service
+
+# macOS
+tail -f ~/Library/Logs/brew-sync.log
+launchctl print gui/$(id -u)/io.kennylong.brew-sync | grep -iE 'state|last exit'
+```
+
+一次健康的运行会以 `last exit code = 0`（或 `Result=success`）、日志里的 `INF|done.`、以及 `state.json` mtime 更新结束。
+
+## 排查
+
+- `refusing to write Brewfiles on branch main`：`brew-state` worktree 缺失或分支不对。真实 sync 或 `--install-timer` 会从 `origin/brew-state` 自动创建；`brew plan` 只读，只提示缺失。检查 `git -C <repo> worktree list`。
+- `brew bundle` 卡在需要 sudo/GUI 的 cask：把它加入 `Brewfile.ignore`，Brewfile 条目可留可删，然后手动升级。timer 不会再碰它。
+- Linux timer 不触发：看 `systemctl --user list-timers`；无头机器执行 `loginctl enable-linger "$USER"`。
+- macOS timer 不触发：LaunchAgent 需要 GUI 登录会话；看 `launchctl print` 和日志文件。
+- 两台机器同时记录不同包导致 push/rebase 冲突：按普通 Git 冲突处理；目前没有自动 retry/recompute。
+- `casks` 比 `applied_casks` 多：多出来的是手动安装或未声明的 cask，`brew sync` 不会动它们。
+- `brew cleanup` 报权限 warning：Homebrew 拥有的缓存可能清理失败，属于非致命问题，同步会继续并成功结束。
+
 ## 失败行为
 
 - push 失败留下的本地 commit，会在下一次 sync 开始时补推。

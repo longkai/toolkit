@@ -208,6 +208,54 @@ Never run either timer as root: Homebrew refuses to run as root.
 - Versions are not pinned; each machine converges to the latest available
   version of the declared package set.
 
+## State and health
+
+Local state is `${XDG_STATE_HOME:-$HOME/.local/state}/brew-sync/state.json`.
+It is per machine and is not stored in Git.
+
+- `formulae` / `casks`: installed-on-request baseline from the last successful sync
+- `applied_formulae` / `applied_casks`: Brewfile set applied at that sync
+
+A missing or stale `state.json` means the last sync did not complete; check the
+logs before editing it. `brew plan` is the safe way to see the next changes.
+
+Logs:
+
+```sh
+# Linux
+journalctl --user -u brew-sync -f
+# If the user journal is unavailable:
+systemctl --user status brew-sync.service
+
+# macOS
+tail -f ~/Library/Logs/brew-sync.log
+launchctl print gui/$(id -u)/io.kennylong.brew-sync | grep -iE 'state|last exit'
+```
+
+A healthy run ends with `last exit code = 0` (or `Result=success`), an
+`INF|done.` log line, and a new `state.json` mtime.
+
+## Troubleshooting
+
+- `refusing to write Brewfiles on branch main`: the `brew-state` worktree is
+  missing or on the wrong branch. A real sync or `--install-timer` creates it
+  from `origin/brew-state`; `brew plan` stays read-only and reports the missing
+  worktree. Check `git -C <repo> worktree list`.
+- `brew bundle` fails on a cask that needs sudo or GUI approval: add the cask
+  to `Brewfile.ignore`, keep or remove its Brewfile entry, and upgrade it
+  manually. The timer will not touch it.
+- The timer does not fire on Linux: check `systemctl --user list-timers` and
+  enable linger on headless hosts with `loginctl enable-linger "$USER"`.
+- The timer does not fire on macOS: LaunchAgents require a GUI login session;
+  check `launchctl print` and the log file.
+- Two machines record different packages at the same time: a push/rebase
+  conflict can stop sync. Resolve it like a normal Git conflict; automatic
+  retry/recompute is not implemented.
+- `casks` is larger than `applied_casks`: the extra casks are installed
+  manually or not declared in the Brewfile. `brew sync` leaves them alone.
+- `brew cleanup` reports permission warnings: Homebrew-owned cache cleanup can
+  be nonfatal; the sync continues and reports success.
+
 ## Failure behavior
 
 - A local commit left by a failed push is retried at the start of the next sync.
