@@ -5,13 +5,14 @@
 Shows the current model, context usage, and cache hit rate in the Claude Code prompt footer:
 
 ```text
-auto mode on · 🤖 deepseek · ☂️ 61% · 🎟️ 483.5k/786.4k · 🎯 98%
+auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 85% · ⚡️ 52t/s
 ```
 
 - The weather emoji tracks context usage: <25% ☀️, 25–49% ☁️, 50–74% ☂️, 75–89% ⛈️, ≥90% 🚨.
-- `🎟️` shows used and maximum tokens.
-- `🎯` shows the main-conversation cache hit rate (`cache_read / all input`).
+- `🎯` appears only when the session has at least 100k input tokens and its cache hit rate falls below 90%; a healthy session hides it.
+- `⚡️` shows the last main turn's average output speed: its output tokens over the turn's wall-clock time.
 - Colors use Claude Code theme keys (`success`, `warning`, `error`, `suggestion`) and follow the active theme.
+- The footer shows every item while one row has room, mode labels included. When one row is too tight, it sheds the mode labels and then the context percentage; after that it tightens the emoji spacing and drops the robot icon, then the cache rate, and only then folds onto two rows or drops more items. At 100 columns or fewer the row starts at the left edge, under the prompt hint.
 
 ## Requirements
 
@@ -80,10 +81,11 @@ Edit `hooks/context-footer.mjs`:
 
 - `weatherIcon(percent)`: weather thresholds and emoji.
 - `ctxColor` / `cacheColor`: color thresholds.
-- `children.push(...)` in `ui.render`: emoji, order, separators, and fields.
+- `footerSegments(...)`: emoji, order, and fields; `footerLayout(...)`: what a narrow terminal drops.
+- `SHOW_TOKENS`: set it to `true` to show the `🎟️ used/window` counts again (off by default).
 - `shortModel` / `short`: model and token formatting.
 
-Run `/reload-plugins` after editing. A plugin installed from a directory marketplace loads in place from this repository, so edits apply at the next session start or `/reload-plugins`.
+Run `/reload-plugins` after editing. A plugin installed from a directory marketplace loads in place from this repository, so edits apply at the next session start or `/reload-plugins`. Run the tests with `claude plugin test claude/mods/context-footer`.
 
 # Effort Mod (model-effort)
 

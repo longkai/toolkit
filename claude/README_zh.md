@@ -5,13 +5,14 @@
 在 Claude Code 的 prompt footer 里显示当前模型、context 用量和 cache 命中率：
 
 ```text
-auto mode on · 🤖 deepseek · ☂️ 61% · 🎟️ 483.5k/786.4k · 🎯 98%
+auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 85% · ⚡️ 52t/s
 ```
 
 - 天气 emoji 按 context 占用切换：<25% ☀️、25–49% ☁️、50–74% ☂️、75–89% ⛈️、≥90% 🚨。
-- `🎟️` 显示已用 / 上限 token。
-- `🎯` 显示主对话 cache 命中率（`cache_read / 全部输入`）。
+- `🎯` 只在会话输入达到 100k tokens 且 cache 命中率低于 90% 时出现；健康会话不显示。
+- `⚡️` 显示最近一轮主 turn 的平均输出速度：输出 token / turn 墙钟耗时。
 - 颜色使用 Claude Code 主题键（`success`、`warning`、`error`、`suggestion`），跟随当前主题。
+- 一行放得下时 footer 显示全部内容（含 mode 标签）；一行太紧时先隐藏 mode 标签，再隐藏 context 百分比；之后收紧 emoji 空格、去掉 🤖 图标，再隐藏 cache 命中率；还不够才折成两行或继续丢字段。100 列及以下时从左边开始对齐到 prompt 提示行下方。
 
 ## 依赖
 
@@ -80,10 +81,11 @@ export CLAUDE_CODE_PLUGIN_DIRS="$PWD/claude/mods/context-footer"
 
 - `weatherIcon(percent)`：天气档位和 emoji。
 - `ctxColor` / `cacheColor`：颜色阈值。
-- `ui.render` 里的 `children.push(...)`：emoji、顺序、分隔符和显示字段。
+- `footerSegments(...)`：emoji、顺序和显示字段；`footerLayout(...)`：窄终端下隐藏哪些内容。
+- `SHOW_TOKENS`：设为 `true` 可重新显示 `🎟️ 已用/上限` token（默认关闭）。
 - `shortModel` / `short`：模型名和 token 格式。
 
-改完在会话里执行 `/reload-plugins`。从目录 marketplace 安装的插件是就地加载本仓库的，所以改动在下次启动或 `/reload-plugins` 后生效。
+改完在会话里执行 `/reload-plugins`。从目录 marketplace 安装的插件是就地加载本仓库的，所以改动在下次启动或 `/reload-plugins` 后生效。测试：`claude plugin test claude/mods/context-footer`。
 
 # Effort Mod（model-effort）
 

@@ -4,6 +4,7 @@ let reading = null;
 let totals = { input: 0, create: 0, read: 0 };
 let sessionKey = null;
 let currentEffort;
+let lastSpeed;
 
 export function register(on) {
   on("session.start", async ($, e, next) => {
@@ -18,7 +19,6 @@ export function register(on) {
   on("session.end", async ($, e, next) => {
     const result = await next(e);
     if (e.reason === "clear") {
-      totals = { input: 0, create: 0, read: 0 };
       reading = null;
       await clearTotals($);
     }
@@ -61,6 +61,10 @@ export function register(on) {
         totals.input += usage.input_tokens ?? 0;
         totals.create += usage.cache_creation_input_tokens ?? 0;
         totals.read += usage.cache_read_input_tokens ?? 0;
+        const speed = tokensPerSecond(usage.output_tokens, e.durationMs);
+        if (speed !== undefined) {
+          lastSpeed = speed;
+        }
       }
       await saveTotals($);
       await takeReading($);
@@ -74,42 +78,237 @@ export function register(on) {
     }
     const { Box, Text } = $.ui.resolve(e);
     const modes = Array.isArray(e.props.modes) ? e.props.modes : [];
-    const children = [];
+    const { rows, width } = footerLayout(reading, modes, e.viewport);
 
-    if (modes.length > 0) {
-      modes.forEach((mode, index) => {
-        if (index > 0) children.push(Text({ color: "subtle", children: " & " }));
-        const color = modeColor(mode);
-        children.push(color
-          ? Text({ color, children: String(mode) })
-          : Text({ color: "subtle", children: String(mode) }));
-      });
-      children.push(Text({ color: "subtle", children: "  ·  " }));
-    }
-
-    if (reading.model) {
-      children.push(Text({ color: "autoAccept", bold: true, children: `🤖 ${reading.model}` }));
-      if (reading.effort) {
-        children.push(Text({ color: effortColor(reading.effort), children: ` ${reading.effort}` }));
+    const rowNodes = rows.map((row) => {
+      const children = [];
+      for (const segment of row) {
+        if (children.length > 0) {
+          children.push(Text({ color: "subtle", children: SEPARATOR }));
+        }
+        for (const part of segment.parts) {
+          const props = { children: part.text, wrap: "truncate-end" };
+          if (part.color) props.color = part.color;
+          if (part.bold) props.bold = true;
+          children.push(Text(props));
+        }
       }
-      children.push(Text({ color: "subtle", children: "  ·  " }));
-    }
+      return Box({ flexDirection: "row", flexWrap: "nowrap", children });
+    });
 
-    const ctxColor = reading.percent >= 75 ? "error" : reading.percent >= 50 ? "warning" : reading.percent >= 25 ? "suggestion" : "success";
-    children.push(Text({ children: `${weatherIcon(reading.percent)} ` }));
-    children.push(Text({ color: ctxColor, children: `${reading.percent}%` }));
-
-    if (reading.tokens !== undefined) {
-      children.push(Text({ color: "subtle", children: `  🎟️ ${short(reading.tokens)}/${short(reading.window)}` }));
+    if (width === undefined) {
+      return rowNodes[0];
     }
-    if (reading.cache !== undefined) {
-      const cacheColor = reading.cache >= 80 ? "suggestion" : reading.cache >= 50 ? "warning" : "error";
-      children.push(Text({ color: "subtle", children: "  ·  " }));
-      children.push(Text({ color: cacheColor, children: `🎯 ${cacheText(reading.cache)}%` }));
-    }
-
-    return Box({ flexDirection: "row", children });
+    return Box({
+      flexDirection: rows.length === 1 ? "row" : "column",
+      alignItems: "flex-start",
+      width,
+      children: rowNodes,
+    });
   });
+}
+
+const SEPARATOR = " · ";
+
+// The token counts repeat the context percentage's numbers; kept for a wider
+// layout or a quick look, but off by default.
+const SHOW_TOKENS = false;
+
+// The engine lays this row out in the prompt's width: no padding in fullscreen,
+// two cells each side on the main screen.
+const MAIN_SCREEN_RESERVE = 4;
+const FULLSCREEN_RESERVE = 0;
+const NARROW_COLUMNS = 100;
+
+const RANK = {
+  context: 0,
+  modes: 1,
+  model: 2,
+  cache: 3,
+  tokens: 4,
+  speed: 5,
+};
+
+// The items in display order. The model, context, cache rate, token counts, and
+// speed are this mod's own data and keep a line together when they can. The mode
+// labels, which other plugins may make long, are the first to go. The context
+// percentage goes next; then spacing and the robot icon tighten; the cache rate
+// goes after that, and only then does the data fold onto two rows or drop items.
+export function footerLayout(state, modes, viewport) {
+  const budget = widthBudget(viewport);
+  const width = Number.isFinite(budget) ? budget : undefined;
+  const narrow = typeof viewport?.columns === "number" && viewport.columns <= NARROW_COLUMNS;
+  const segments = footerSegments(state, modes);
+  const withoutModes = segments.filter((segment) => !segment.modes);
+  const shed = withoutModes.filter((segment) => !segment.context);
+  let compactShed;
+  let leanShed;
+  let compactNoCache;
+  let leanNoCache;
+  const stages = [
+    { rows: () => segments, tight: false },
+    { rows: () => withoutModes, tight: false },
+    { rows: () => shed, tight: true },
+    { rows: () => (compactShed ??= compactSegments(shed)), tight: true },
+    { rows: () => (leanShed ??= dropModelIcon(compactShed)), tight: true },
+    { rows: () => shed.filter((segment) => !segment.cache), tight: true },
+    { rows: () => (compactNoCache ??= compactShed.filter((segment) => !segment.cache)), tight: true },
+    { rows: () => (leanNoCache ??= leanShed.filter((segment) => !segment.cache)), tight: true },
+  ];
+  for (const stage of stages) {
+    const rows = stage.rows();
+    if (rowWidth(rows) <= budget) {
+      return { rows: [rows], width: stage.tight || narrow ? width : undefined };
+    }
+  }
+  const split = splitRows(leanShed, budget) ?? splitRows(leanNoCache, budget);
+  if (split) {
+    return { rows: split, width };
+  }
+  return { rows: [fitRow(dropModelIcon(compactSegments(withoutModes)), budget)], width };
+}
+
+function widthBudget(viewport) {
+  const columns = viewport?.columns;
+  if (typeof columns !== "number" || columns <= 0) {
+    return Infinity;
+  }
+  const reserve = viewport?.isFullscreen === true ? FULLSCREEN_RESERVE : MAIN_SCREEN_RESERVE;
+  return Math.max(12, columns - reserve);
+}
+
+// The model's robot adds no meaning once the name reads on its own, so it is
+// the second thing to give up.
+function dropModelIcon(segments) {
+  return rewriteParts(
+    segments,
+    (text) => text.replace(/^\p{Extended_Pictographic}\uFE0F?/u, ""),
+    (segment) => segment.rank === RANK.model,
+  );
+}
+
+// The emoji already separate each field, so the space after one is the first
+// thing to give up when a row is a few cells too wide.
+function compactSegments(segments) {
+  return rewriteParts(
+    segments,
+    (text) => text.replace(/^(\p{Extended_Pictographic}\uFE0F?) /u, "$1"),
+  );
+}
+
+function rewriteParts(segments, rewrite, match = () => true) {
+  return segments.map((segment) => {
+    if (!match(segment)) {
+      return segment;
+    }
+    let changed = false;
+    const parts = segment.parts.map((part) => {
+      const text = rewrite(part.text);
+      if (text === part.text) {
+        return part;
+      }
+      changed = true;
+      return { ...part, text };
+    });
+    return changed ? makeSegment(segment.rank, parts, segment) : segment;
+  });
+}
+
+function splitRows(segments, budget) {
+  let best = null;
+  for (let index = 1; index < segments.length; index++) {
+    const top = segments.slice(0, index);
+    const bottom = segments.slice(index);
+    const topWidth = rowWidth(top);
+    const bottomWidth = rowWidth(bottom);
+    if (topWidth > budget || bottomWidth > budget) {
+      continue;
+    }
+    const widest = Math.max(topWidth, bottomWidth);
+    const imbalance = Math.abs(topWidth - bottomWidth);
+    if (best === null || widest < best.widest || (widest === best.widest && imbalance < best.imbalance)) {
+      best = { rows: [top, bottom], widest, imbalance };
+    }
+  }
+  return best === null ? null : best.rows;
+}
+
+function fitRow(segments, budget) {
+  const chosen = new Set();
+  let used = 0;
+  for (const segment of [...segments].sort((a, b) => a.rank - b.rank)) {
+    const gap = chosen.size > 0 ? SEPARATOR.length : 0;
+    if (segment.rank === RANK.context || used + gap + segment.width <= budget) {
+      chosen.add(segment);
+      used += gap + segment.width;
+    }
+  }
+  return segments.filter((segment) => chosen.has(segment));
+}
+
+function rowWidth(segments) {
+  return segments.reduce((sum, segment) => sum + segment.width, 0)
+    + Math.max(0, segments.length - 1) * SEPARATOR.length;
+}
+
+function footerSegments(state, modes) {
+  const segments = [];
+
+  if (modes.length > 0) {
+    const parts = [];
+    modes.forEach((mode, index) => {
+      if (index > 0) parts.push({ text: " & ", color: "subtle" });
+      parts.push({ text: String(mode), color: modeColor(mode) ?? "subtle" });
+    });
+    segments.push({ ...makeSegment(RANK.modes, parts), modes: true });
+  }
+
+  if (state.model) {
+    const parts = [{ text: `🤖 ${state.model}`, color: "autoAccept", bold: true }];
+    if (state.effort) {
+      parts.push({ text: ` ${state.effort}`, color: effortColor(state.effort) });
+    }
+    segments.push(makeSegment(RANK.model, parts));
+  }
+
+  const ctxColor = state.percent >= 75 ? "error" : state.percent >= 50 ? "warning" : state.percent >= 25 ? "suggestion" : "success";
+  segments.push({
+    ...makeSegment(RANK.context, [
+      { text: `${weatherIcon(state.percent)} ` },
+      { text: `${state.percent}%`, color: ctxColor },
+    ]),
+    context: true,
+  });
+
+  if (SHOW_TOKENS && state.tokens !== undefined && state.window !== undefined) {
+    segments.push(makeSegment(RANK.tokens, [
+      { text: `🎟️ ${short(state.tokens)}/${short(state.window)}`, color: "subtle" },
+    ]));
+  }
+  if (state.cache !== undefined) {
+    const cacheColor = state.cache < 75 ? "error" : "warning";
+    segments.push({
+      ...makeSegment(RANK.cache, [
+        { text: `🎯 ${cacheText(state.cache)}%`, color: cacheColor },
+      ]),
+      cache: true,
+    });
+  }
+
+  if (state.speed !== undefined) {
+    segments.push(makeSegment(RANK.speed, [
+      { text: `⚡️ ${state.speed}t/s`, color: "success" },
+    ]));
+  }
+
+  return segments;
+}
+
+// `.length` approximates terminal cells: names are ASCII, and the emoji
+// overcount by at most one cell.
+function makeSegment(rank, parts, base) {
+  const width = parts.reduce((sum, part) => sum + part.text.length, 0);
+  return { ...base, rank, parts, width };
 }
 
 // No API reports the effort level before a request, so the footer shows the
@@ -162,7 +361,8 @@ async function takeReading($) {
       tokens: typeof context.tokens === "number" ? context.tokens : undefined,
       window: context.window,
       percent: Math.round(context.percent ?? ((context.tokens ?? 0) / context.window) * 100),
-      cache: cachePercent(),
+      cache: visibleCache(totals),
+      speed: lastSpeed,
     };
     $.ui.invalidate("ui.render");
   } catch {
@@ -180,10 +380,13 @@ async function loadTotals($) {
         create: Number(saved.create) || 0,
         read: Number(saved.read) || 0,
       };
+      lastSpeed = typeof saved.speed === "number" ? saved.speed : (await seedFromTranscript($)).speed;
       return;
     }
-    totals = { input: 0, create: 0, read: 0 };
-    if (await seedTotals($)) {
+    const seeded = await seedFromTranscript($);
+    totals = seeded.totals;
+    lastSpeed = seeded.speed;
+    if (totals.input + totals.create + totals.read > 0) {
       await saveTotals($);
     }
   } catch {
@@ -191,14 +394,68 @@ async function loadTotals($) {
   }
 }
 
-async function seedTotals($) {
+// The totals sum every main response in the tail; the speed covers its last
+// real prompt and the assistant responses that followed it.
+async function seedFromTranscript($) {
+  const zero = { input: 0, create: 0, read: 0 };
+  const lines = await transcriptLines($);
+  if (lines === null) {
+    return { totals: zero, speed: undefined };
+  }
+  let input = 0;
+  let create = 0;
+  let read = 0;
+  let startAt;
+  let output = 0;
+  let lastAt;
+  for (const line of lines) {
+    if (!line) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.isSidechain) continue;
+    if (entry.type === "user") {
+      if (entry.isMeta || !isPrompt(entry)) continue;
+      const at = Date.parse(entry.timestamp);
+      if (Number.isFinite(at)) {
+        startAt = at;
+        output = 0;
+        lastAt = undefined;
+      }
+      continue;
+    }
+    if (entry.type !== "assistant") continue;
+    const usage = entry.message?.usage;
+    if (!usage) continue;
+    input += usage.input_tokens ?? 0;
+    create += usage.cache_creation_input_tokens ?? 0;
+    read += usage.cache_read_input_tokens ?? 0;
+    output += usage.output_tokens ?? 0;
+    const at = Date.parse(entry.timestamp);
+    if (Number.isFinite(at)) {
+      lastAt = at;
+    }
+  }
+  const elapsed = startAt !== undefined && lastAt !== undefined && lastAt > startAt
+    ? lastAt - startAt
+    : 0;
+  return {
+    totals: { input, create, read },
+    speed: tokensPerSecond(output, elapsed),
+  };
+}
+
+async function transcriptLines($) {
   try {
     const home = await $.env.get("HOME");
     const configDir = (await $.env.get("CLAUDE_CONFIG_DIR")) ?? (home ? `${home}/.claude` : "");
     const id = await $.session.id();
     const root = await $.session.root();
     if (!configDir || !id || !root) {
-      return false;
+      return null;
     }
     const dir = root.replace(/[^a-zA-Z0-9]/g, "-");
     const file = String(id).endsWith(".jsonl") ? String(id) : `${id}.jsonl`;
@@ -208,42 +465,35 @@ async function seedTotals($) {
       { timeoutMs: 30000 },
     );
     if (exitCode !== 0 || !stdout) {
-      return false;
+      return null;
     }
     const lines = stdout.split("\n");
     lines.shift();
-    let input = 0;
-    let create = 0;
-    let read = 0;
-    for (const line of lines) {
-      if (!line) continue;
-      let entry;
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (entry.type !== "assistant" || entry.isSidechain) continue;
-      const usage = entry.message?.usage;
-      if (!usage) continue;
-      input += usage.input_tokens ?? 0;
-      create += usage.cache_creation_input_tokens ?? 0;
-      read += usage.cache_read_input_tokens ?? 0;
-    }
-    if (input + create + read === 0) {
-      return false;
-    }
-    totals = { input, create, read };
-    return true;
+    return lines;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isPrompt(entry) {
+  const content = entry.message?.content;
+  if (typeof content === "string") {
+    return content.trim() !== "";
+  }
+  if (Array.isArray(content)) {
+    return content.some((block) => block?.type === "text");
+  }
+  return false;
+}
+
+function sessionState() {
+  return { ...totals, speed: lastSpeed };
 }
 
 async function saveTotals($) {
   try {
     sessionKey = `cache:${await $.session.id()}`;
-    await $.store.set(sessionKey, totals);
+    await $.store.set(sessionKey, sessionState());
   } catch {
     // Cache stats are best-effort.
   }
@@ -251,11 +501,19 @@ async function saveTotals($) {
 
 async function clearTotals($) {
   totals = { input: 0, create: 0, read: 0 };
+  lastSpeed = undefined;
   try {
-    if (sessionKey) await $.store.set(sessionKey, totals);
+    if (sessionKey) await $.store.set(sessionKey, sessionState());
   } catch {
     // Best-effort.
   }
+}
+
+function tokensPerSecond(output, ms) {
+  if (!(output > 0) || !(ms > 0)) {
+    return undefined;
+  }
+  return Math.round(output / (ms / 1000));
 }
 
 function effortColor(effort) {
@@ -285,13 +543,21 @@ function modeColor(mode) {
   return undefined;
 }
 
-function cachePercent() {
-  const total = totals.input + totals.create + totals.read;
-  return total > 0 ? (100 * totals.read) / total : undefined;
-}
-
 function cacheText(cache) {
   return cache.toFixed(1).replace(/\.0$/, "");
+}
+
+const CACHE_ALERT_BELOW = 90;
+const CACHE_MIN_TOKENS = 100_000;
+
+// A healthy harness keeps this near 100%; only a drop is worth a footer item.
+export function visibleCache(totals) {
+  const total = totals.input + totals.create + totals.read;
+  if (total < CACHE_MIN_TOKENS) {
+    return undefined;
+  }
+  const percent = (100 * totals.read) / total;
+  return percent < CACHE_ALERT_BELOW ? percent : undefined;
 }
 
 function shortModel(model) {
