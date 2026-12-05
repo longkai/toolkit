@@ -72,6 +72,26 @@ checks the formula's OS requirements. A formula that requires `macos` or `linux`
 goes to that platform file; a formula without an OS requirement goes to the
 shared `Brewfile`. New casks always go to `Brewfile.macos`.
 
+## Manual-only entries
+
+Create `Brewfile.ignore` next to the `Brewfile` for packages managed by hand. It
+uses the same entry syntax as a Brewfile:
+
+```ruby
+# Manual-only packages: never install, upgrade, prune, or record them.
+cask "wireshark-app"
+# brew "some-tool"
+```
+
+Ignored entries are excluded from automatic recording, `brew bundle install`,
+prune, and `record-uninstall`. The entry may stay in a Brewfile; the bundle
+command receives `HOMEBREW_BUNDLE_BREW_SKIP` / `HOMEBREW_BUNDLE_CASK_SKIP` for
+ignored names. An ignored package is never removed just because it is absent
+from a Brewfile or listed in the ignore file.
+
+The ignore file is shared on the `brew-state` branch, not a per-machine file.
+Commit and push it when you change it. Upgrade ignored packages manually.
+
 ## Commands
 
 ```nu
@@ -207,6 +227,7 @@ brew/
 └── systemd/          # Linux user service + timer
 ```
 
-The live `Brewfile`, `Brewfile.macos`, and `Brewfile.linux` files live on the
-`brew-state` branch worktree. The copies under `brew/` on `main` are bootstrap
-seeds only; do not edit them after the worktree is initialized.
+The live `Brewfile`, `Brewfile.macos`, `Brewfile.linux`, and optional
+`Brewfile.ignore` files live on the `brew-state` branch worktree. The copies
+under `brew/` on `main` are bootstrap seeds only; do not edit them after the
+worktree is initialized.

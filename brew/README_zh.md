@@ -55,6 +55,20 @@ git -C ~/.local/share/brew-sync/repo push -u origin brew-state
 
 `brew sync` 收录新 formula 时会读取 `brew info --json=v2` 的 OS requirements：要求 `macos` 或 `linux` 的 formula 写入对应平台文件；没有 OS 要求的写入共享 `Brewfile`。新 cask 总是写入 `Brewfile.macos`。
 
+## 手动管理的条目
+
+在 `Brewfile` 旁边放一个 `Brewfile.ignore`，语法和 Brewfile 一样：
+
+```ruby
+# Manual-only packages: never install, upgrade, prune, or record them.
+cask "wireshark-app"
+# brew "some-tool"
+```
+
+ignored 条目不会自动收录、不会由 `brew bundle install` 安装/升级、不会 prune，也不会被 `record-uninstall` 处理。条目可以继续留在 Brewfile 里；脚本会给 bundle 设置 `HOMEBREW_BUNDLE_BREW_SKIP` / `HOMEBREW_BUNDLE_CASK_SKIP`。ignored 包不会因为“不在 Brewfile 里”或出现在 ignore 文件里而被删除。
+
+ignore 文件放在 `brew-state` 分支，是共享文件，不是 per-machine 文件。修改后要 commit/push；ignored 包请手动升级。
+
 ## 命令
 
 ```nu
@@ -159,4 +173,4 @@ brew/
 └── systemd/          # Linux user service + timer
 ```
 
-`Brewfile`、`Brewfile.macos`、`Brewfile.linux` 的实时版本位于 `brew-state` 分支的 worktree。`main` 下 `brew/` 的副本只用于首次 bootstrap；worktree 建好后不要改。
+`Brewfile`、`Brewfile.macos`、`Brewfile.linux` 和可选的 `Brewfile.ignore` 的实时版本位于 `brew-state` 分支的 worktree。`main` 下 `brew/` 的副本只用于首次 bootstrap；worktree 建好后不要改。

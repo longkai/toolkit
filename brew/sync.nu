@@ -18,7 +18,8 @@
 #
 # New formulae go to the shared Brewfile unless brew reports a macOS/Linux OS
 # requirement, in which case they go to the matching platform file. Casks go to
-# the platform file (macOS).
+# the platform file (macOS). Brewfile.ignore lists manual-only entries; sync
+# excludes them from recording, bundle, prune, and record-uninstall.
 #
 # The data worktree defaults to $XDG_DATA_HOME/brew-sync/repo. When it is
 # missing, sync and timer install create it from origin/brew-state;
@@ -169,15 +170,58 @@ def parse-entries [file: path] {
     | uniq
 }
 
-def desired-entries [dir: path] {
-    existing-brewfiles $dir
-    | each {|f| parse-entries $f }
-    | flatten
-    | uniq
+def ignored-file [dir: path] { $dir | path join "Brewfile.ignore" }
+
+def ignored-entries [dir: path] { parse-entries (ignored-file $dir) }
+
+def entry-in [entries: list, entry: record] {
+    $entries | any {|e| $e.kind == $entry.kind and $e.name == $entry.name }
+}
+
+def desired-entries [dir: path, ignored?: list] {
+    let ignored = ($ignored | default (ignored-entries $dir))
+    let entries = (
+        existing-brewfiles $dir
+        | each {|f| parse-entries $f }
+        | flatten
+        | uniq
+    )
+    if ($ignored | is-empty) {
+        $entries
+    } else {
+        $entries | where {|e| not (entry-in $ignored $e) }
+    }
 }
 
 def entry-names [entries: list, kind: string] {
     $entries | where {|e| $e.kind == $kind } | get name | sort
+}
+
+def effective-desired [desired: list<string>, ignored: list<string>] {
+    $desired | append $ignored | uniq | sort
+}
+
+def bundle-skip-env [formulae: list<string>, casks: list<string>] {
+    mut skip_env = {}
+    let formulae = (
+        [ ...(($env.HOMEBREW_BUNDLE_BREW_SKIP? | default "") | split words) ...$formulae ]
+        | compact
+        | uniq
+        | sort
+    )
+    let casks = (
+        [ ...(($env.HOMEBREW_BUNDLE_CASK_SKIP? | default "") | split words) ...$casks ]
+        | compact
+        | uniq
+        | sort
+    )
+    if not ($formulae | is-empty) {
+        $skip_env = ($skip_env | insert HOMEBREW_BUNDLE_BREW_SKIP ($formulae | str join " "))
+    }
+    if not ($casks | is-empty) {
+        $skip_env = ($skip_env | insert HOMEBREW_BUNDLE_CASK_SKIP ($casks | str join " "))
+    }
+    $skip_env
 }
 
 # --- installed sets --------------------------------------------------------
@@ -394,7 +438,7 @@ def append-entries [file: path, entries: list] {
     let existing = (parse-entries $file)
     let fresh = (
         $entries
-        | where {|e| not ($existing | any {|x| $x.kind == $e.kind and $x.name == $e.name }) }
+        | where {|e| not (entry-in $existing $e) }
         | sort-by name
     )
     if ($fresh | is-empty) { return false }
@@ -470,22 +514,28 @@ def plan [repo: path, dir: path] {
     let snapshot_f = (installed-formulae)
     let snapshot_c = (installed-casks)
     let state = (load-state (state-dir))
-    let desired = (desired-entries $dir)
+    let ignored = (ignored-entries $dir)
+    let desired = (desired-entries $dir $ignored)
+    let ignored_f = (entry-names $ignored "formula")
+    let ignored_c = (entry-names $ignored "cask")
     let desired_f = (entry-names $desired "formula")
     let desired_c = (entry-names $desired "cask")
-    let view = (state-view $state $snapshot_f $snapshot_c $desired_f $desired_c)
-    let add_f = (additions $snapshot_f $view.baseline_f $desired_f)
-    let add_c = (additions $snapshot_c $view.baseline_c $desired_c)
-    let candidates_f = ($view.applied_f | difference $desired_f)
+    let effective_f = (effective-desired $desired_f $ignored_f)
+    let effective_c = (effective-desired $desired_c $ignored_c)
+    let view = (state-view $state $snapshot_f $snapshot_c $effective_f $effective_c)
+    let add_f = (additions $snapshot_f $view.baseline_f $effective_f)
+    let add_c = (additions $snapshot_c $view.baseline_c $effective_c)
+    let candidates_f = ($view.applied_f | difference $effective_f)
     let prune_f = if ($candidates_f | is-empty) {
         []
     } else {
-        prune-entries $view.applied_f $desired_f (all-formulae)
+        prune-entries $view.applied_f $effective_f (all-formulae)
     }
-    let prune_c = (prune-entries $view.applied_c $desired_c $snapshot_c)
+    let prune_c = (prune-entries $view.applied_c $effective_c $snapshot_c)
 
     print $"repo:    ($repo)"
     print $"brewdir: ($dir)"
+    print $"ignored:  formulae ($ignored_f | to json -r), casks ($ignored_c | to json -r)"
     print $"formula additions: ($add_f | to json -r)"
     print $"cask additions:    ($add_c | to json -r)"
     print $"formula prune:     ($prune_f | to json -r)"
@@ -507,13 +557,18 @@ def sync [repo: path, dir: path, dry_run: bool, no_prune: bool, no_cleanup: bool
     let snapshot_f = (installed-formulae)
     let snapshot_c = (installed-casks)
     let state = (load-state (state-dir))
-    let desired_before = (desired-entries $dir)
+    let ignored = (ignored-entries $dir)
+    let desired_before = (desired-entries $dir $ignored)
+    let ignored_f = (entry-names $ignored "formula")
+    let ignored_c = (entry-names $ignored "cask")
     let desired_before_f = (entry-names $desired_before "formula")
     let desired_before_c = (entry-names $desired_before "cask")
-    let view = (state-view $state $snapshot_f $snapshot_c $desired_before_f $desired_before_c)
+    let effective_before_f = (effective-desired $desired_before_f $ignored_f)
+    let effective_before_c = (effective-desired $desired_before_c $ignored_c)
+    let view = (state-view $state $snapshot_f $snapshot_c $effective_before_f $effective_before_c)
 
-    let add_f = (additions $snapshot_f $view.baseline_f $desired_before_f)
-    let add_c = (additions $snapshot_c $view.baseline_c $desired_before_c)
+    let add_f = (additions $snapshot_f $view.baseline_f $effective_before_f)
+    let add_c = (additions $snapshot_c $view.baseline_c $effective_before_c)
 
     let additions_entries = (
         ($add_f | each {|name|
@@ -542,15 +597,19 @@ def sync [repo: path, dir: path, dry_run: bool, no_prune: bool, no_cleanup: bool
     }
 
     log info 'applying Brewfile (install + upgrade)'
-    run-brew ["bundle" "install" "--file" (shared-brewfile $dir)] | ignore
+    with-env (bundle-skip-env $ignored_f $ignored_c) {
+        run-brew ["bundle" "install" "--file" (shared-brewfile $dir)] | ignore
+    }
 
     let desired_after = if (($add_f | is-empty) and ($add_c | is-empty)) {
         $desired_before
     } else {
-        desired-entries $dir
+        desired-entries $dir $ignored
     }
     let desired_f = (entry-names $desired_after "formula")
     let desired_c = (entry-names $desired_after "cask")
+    let effective_f = (effective-desired $desired_f $ignored_f)
+    let effective_c = (effective-desired $desired_c $ignored_c)
 
     let after_f = (installed-formulae)
     let after_c = (installed-casks)
@@ -558,13 +617,13 @@ def sync [repo: path, dir: path, dry_run: bool, no_prune: bool, no_cleanup: bool
     let prune_f = if $no_prune {
         []
     } else {
-        let candidates = ($view.applied_f | difference $desired_f)
+        let candidates = ($view.applied_f | difference $effective_f)
         if ($candidates | is-empty) { [] } else { $candidates | intersect (all-formulae) }
     }
     let prune_c = if $no_prune {
         []
     } else {
-        $view.applied_c | difference $desired_c | intersect $after_c
+        $view.applied_c | difference $effective_c | intersect $after_c
     }
     let pruned_f = (
         $prune_f
