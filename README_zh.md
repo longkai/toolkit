@@ -45,9 +45,11 @@ nu --no-config-file bootstrap.nu
 nu --no-config-file bootstrap.nu --skip rex,claude,ssh,git
 ```
 
-组件：`packages`、`nushell`、`git`、`vim`、`ghostty`、`rex`、`claude`、`ssh`。
-覆盖已有文件前会自动备份。`ssh` 组件只从 iCloud 软链 `~/.ssh/config`，不会复制
-私钥；Git 身份、Claude 凭据、AWS/Docker 凭据等机器本地内容也不在恢复范围内。
+组件：`packages`、`nushell`、`git`、`vim`、`ghostty`、`rex`、`claude`、`ssh`、
+`hooks`。覆盖已有文件前会自动备份。`ssh` 组件只从 iCloud 软链 `~/.ssh/config`，
+不会复制私钥；`hooks` 组件会在检测到 `gitleaks` 时把仓库的 `core.hooksPath`
+设为 `.githooks`，启用 pre-commit secret scan，否则打印安装命令。Git 身份、
+Claude 凭据、AWS/Docker 凭据等机器本地内容也不在恢复范围内。
 
 ## 部署方式
 

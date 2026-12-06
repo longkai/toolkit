@@ -6,13 +6,13 @@
 #   nu --no-config-file bootstrap.nu --dry-run
 #   nu --no-config-file bootstrap.nu
 #
-# Components: packages, nushell, git, vim, ghostty, rex, claude, ssh
+# Components: packages, nushell, git, vim, ghostty, rex, claude, ssh, hooks
 # ghostty, rex, and ssh are macOS-only and are skipped automatically elsewhere.
 # Skip any component with a comma-separated list:
 #   nu --no-config-file bootstrap.nu --skip rex,claude,ssh,git
 
 const REPO = (path self | path expand | path dirname)
-const COMPONENTS = [packages nushell git vim ghostty rex claude ssh]
+const COMPONENTS = [packages nushell git vim ghostty rex claude ssh hooks]
 const MACOS_ONLY = [ghostty rex ssh]
 const LINK_ORDER = [nushell git vim ghostty rex claude ssh]
 
@@ -206,6 +206,35 @@ def link-ssh [dry: bool] {
     }
 }
 
+def setup-hooks [dry: bool] {
+    let hook = ($REPO | path join ".githooks" "pre-commit")
+    if not ($hook | path exists) {
+        warn "no .githooks/pre-commit; skipping repository hook setup"
+        return
+    }
+    if not (($REPO | path join ".git") | path exists) {
+        warn "not a Git checkout; skipping repository hook setup"
+        return
+    }
+    if (which git | is-empty) {
+        warn "git not found; skipping repository hook setup"
+        return
+    }
+    if $dry {
+        log "would set core.hooksPath=.githooks"
+        return
+    }
+    if (which gitleaks | is-empty) {
+        warn "gitleaks not found; install it with: brew install gitleaks, then run: git config --local core.hooksPath .githooks"
+        return
+    }
+    run-external "git" "-C" $REPO "config" "--local" "core.hooksPath" ".githooks"
+    if $env.LAST_EXIT_CODE != 0 {
+        error make {msg: $"could not set core.hooksPath (exit ($env.LAST_EXIT_CODE))"}
+    }
+    log "enabled repository hooks (core.hooksPath=.githooks)"
+}
+
 def main [
     --dry-run # Show planned actions without changing anything
     --skip: string = "" # Comma-separated components to skip
@@ -248,6 +277,12 @@ def main [
         if $component == "rex" { link-rex $dry_run }
         if $component == "claude" { link-claude $dry_run }
         if $component == "ssh" { link-ssh $dry_run }
+    }
+
+    if "hooks" in $skipped {
+        log "skip hooks"
+    } else {
+        setup-hooks $dry_run
     }
 
     if $dry_run {

@@ -20,4 +20,5 @@ git config --local core.hooksPath .githooks
 
 The hook scans staged content and blocks the commit when a secret is found.
 `git commit --no-verify` bypasses it; use that only for a false positive you
-have checked.
+have checked. New machines restored with `bootstrap.nu` enable the hook
+automatically when `gitleaks` is installed.

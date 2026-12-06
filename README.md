@@ -47,10 +47,12 @@ nu --no-config-file bootstrap.nu --skip rex,claude,ssh,git
 ```
 
 Components: `packages`, `nushell`, `git`, `vim`, `ghostty`, `rex`, `claude`,
-`ssh`. Existing files are backed up before replacement. The `ssh` component
-links `~/.ssh/config` from iCloud; it does not copy the private key. Machine-local
-secrets (Git identity, Claude credentials, AWS/Docker credentials) are not
-restored.
+`ssh`, `hooks`. Existing files are backed up before replacement. The `ssh`
+component links `~/.ssh/config` from iCloud; it does not copy the private key.
+The `hooks` component sets the repository's `core.hooksPath` to `.githooks` when
+`gitleaks` is installed, so the pre-commit secret scan runs; otherwise it prints
+the install command. Machine-local secrets (Git identity, Claude credentials,
+AWS/Docker credentials) are not restored.
 
 ## Deployment Scenarios
 
