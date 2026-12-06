@@ -48,3 +48,4 @@ end
 # --- brew-sync managed entries ---
 brew "duf"
 brew "git-delta"
+brew "gitleaks"
