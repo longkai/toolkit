@@ -28,6 +28,30 @@ The toolkit uses [carapace](https://carapace-sh.github.io/) as a multi-shell com
 
 Additionally, [starship](https://starship.rs/) is configured as the shell prompt for a modern, informative terminal experience.
 
+## Bootstrap Dotfiles on a New Machine
+
+Install Homebrew and Nushell, clone this repo, then preview and apply:
+
+```sh
+nu --no-config-file bootstrap.nu --dry-run
+nu --no-config-file bootstrap.nu
+```
+
+By default, the script first installs the Homebrew packages declared on the
+`brew-state` branch, then links the selected configs. `ghostty`, `rex`, and
+`ssh` are macOS-only and are skipped automatically on Linux. Skip other
+components with a comma-separated list:
+
+```sh
+nu --no-config-file bootstrap.nu --skip rex,claude,ssh,git
+```
+
+Components: `packages`, `nushell`, `git`, `vim`, `ghostty`, `rex`, `claude`,
+`ssh`. Existing files are backed up before replacement. The `ssh` component
+links `~/.ssh/config` from iCloud; it does not copy the private key. Machine-local
+secrets (Git identity, Claude credentials, AWS/Docker credentials) are not
+restored.
+
 ## Deployment Scenarios
 
 ### Deployment (Most Common)

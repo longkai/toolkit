@@ -28,6 +28,27 @@
 
 此外，还配置了 [starship](https://starship.rs/) 作为 shell 提示符，提供现代化的终端体验。
 
+## 新机配置恢复
+
+先安装 Homebrew 和 Nushell，clone 本仓库，然后预览并执行：
+
+```sh
+nu --no-config-file bootstrap.nu --dry-run
+nu --no-config-file bootstrap.nu
+```
+
+默认情况下，脚本会先安装 `brew-state` 分支声明的 Homebrew 包，再软链选中的配置。
+`ghostty`、`rex`、`ssh` 是 macOS 专用，Linux 上会自动跳过；其他组件可用
+逗号分隔的 `--skip` 跳过：
+
+```sh
+nu --no-config-file bootstrap.nu --skip rex,claude,ssh,git
+```
+
+组件：`packages`、`nushell`、`git`、`vim`、`ghostty`、`rex`、`claude`、`ssh`。
+覆盖已有文件前会自动备份。`ssh` 组件只从 iCloud 软链 `~/.ssh/config`，不会复制
+私钥；Git 身份、Claude 凭据、AWS/Docker 凭据等机器本地内容也不在恢复范围内。
+
 ## 部署方式
 
 ### Deployment（最常见）

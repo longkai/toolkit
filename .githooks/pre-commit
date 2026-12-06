@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks not found. Install it with: brew install gitleaks" >&2
+  exit 1
+fi
+
+echo "pre-commit: gitleaks scanning staged changes..." >&2
+
+if [ -f .gitleaks.toml ]; then
+  exec gitleaks protect --staged --redact --verbose --no-banner --config .gitleaks.toml
+fi
+
+exec gitleaks protect --staged --redact --verbose --no-banner

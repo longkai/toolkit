@@ -1,0 +1,4 @@
+# Live shell history and plugin registry may appear inside nushell/ when the
+# directory is symlinked to ~/.config/nushell. Never bake them into images.
+nushell/history.txt
+nushell/plugin.msgpackz

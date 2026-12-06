@@ -2,3 +2,5 @@ history.txt
 claude/mods/*/tsconfig.json
 rex-settings.plist
 ssh/devices.md
+.claude/settings.local.json
+.claude/.cc-writes/

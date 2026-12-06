@@ -49,12 +49,13 @@ spec:
         - name: docker-config
           mountPath: /root/.docker
         # (Optional) Persist nushell command history across restarts
+        # config.nu writes history under $nu.data-dir, not the config dir.
         - name: toolkit-history
-          mountPath: /root/.config/nushell/history.txt
+          mountPath: /root/.local/share/nushell
       volumes:
       - hostPath:
-          path: /root/history.txt
-          type: FileOrCreate
+          path: /root/.local/share/nushell
+          type: DirectoryOrCreate
         name: toolkit-history
       - hostPath:
           path: /root/.kube

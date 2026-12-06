@@ -1,14 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
-    "//": "tclaude update --claude",
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
     "DO_NOT_TRACK": "1"
   },
   "includeCoAuthoredBy": false,
-  "enableArtifact": false,
   "permissions": {
     "deny": [
       "Read(.env)",
@@ -26,6 +24,8 @@
     ],
     "defaultMode": "auto"
   },
+  "model": "claude-deepseek-v4.1-flash[1m]",
+  "enableArtifact": false,
   "enabledPlugins": {
     "gopls-lsp@claude-plugins-official": true,
     "code-simplifier@claude-plugins-official": true,
@@ -49,9 +49,6 @@
     }
   },
   "autoCompactWindow": 786432,
-  "tui": "fullscreen",
-  "skipWorkflowUsageWarning": true,
-  "theme": "auto",
   "pluginConfigs": {
     "tclaude@inline": {
       "options": {
@@ -59,5 +56,8 @@
         "cacheTtlMinutes": 30
       }
     }
-  }
+  },
+  "tui": "fullscreen",
+  "skipWorkflowUsageWarning": true,
+  "theme": "auto"
 }

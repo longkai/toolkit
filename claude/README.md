@@ -1,11 +1,11 @@
 # Claude Code Footer Mod (context-footer)
 
-> This file covers the two mods. See [settings.json](settings.json) and [navigation](navigation.md) for the rest of the setup.
+> This file covers the two mods. See [settings.json](settings.json), [navigation](navigation.md), and [Rex auto-resume](rex-resume.md) for the rest of the setup.
 
 Shows the current model, context usage, and cache hit rate in the Claude Code prompt footer:
 
 ```text
-auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 85% · ⚡️ 52t/s
+auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 98% · ⚡️ 52t/s
 ```
 
 - The weather emoji tracks context usage: <25% ☀️, 25–49% ☁️, 50–74% ☂️, 75–89% ⛈️, ≥90% 🚨.
@@ -100,4 +100,11 @@ The footer shows the level of each model's last main request, kept across sessio
 ## See also
 
 - [settings.json](settings.json): full personal settings. Model/plugin keys are environment-specific; it also enables gopls-lsp, code-simplifier, and feature-dev. Back up or merge an existing settings file, then symlink it to `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`.
+- [CLAUDE.md](CLAUDE.md): global user instructions. Symlink it to
+  `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md`:
+
+  ```sh
+  ln -sfn "$PWD/claude/CLAUDE.md" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
+  ```
 - [Claude Code navigation](navigation.md): transcript, rewind, and session shortcuts.
+- [Rex auto-resume for a Claude Code wrapper](rex-resume.md): resume a wrapped Claude Code session after a Rex server restart.

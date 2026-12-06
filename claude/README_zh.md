@@ -1,11 +1,11 @@
 # Claude Code Footer Mod（context-footer）
 
-> 本文覆盖两个 mod；其他配置见 [settings.json](settings.json) 和 [navigation](navigation_zh.md)。
+> 本文覆盖两个 mod；其他配置见 [settings.json](settings.json)、[navigation](navigation_zh.md) 和 [Rex 自动恢复](rex-resume_zh.md)。
 
 在 Claude Code 的 prompt footer 里显示当前模型、context 用量和 cache 命中率：
 
 ```text
-auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 85% · ⚡️ 52t/s
+auto mode on · 🤖 deepseek · ☂️ 61% · 🎯 98% · ⚡️ 52t/s
 ```
 
 - 天气 emoji 按 context 占用切换：<25% ☀️、25–49% ☁️、50–74% ☂️、75–89% ⛈️、≥90% 🚨。
@@ -101,3 +101,4 @@ footer 显示每个模型上一次主线程请求的档位，跨会话保存。�
 
 - [settings.json](settings.json)：完整个人配置。model/plugin 等 key 有环境依赖，另外启用了 gopls-lsp、code-simplifier、feature-dev。软链前先备份或合并现有文件，再链到 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`。
 - [Claude Code 导航](navigation_zh.md)：transcript、rewind、会话恢复快捷键。
+- [Rex 自动恢复 Claude Code Wrapper 会话](rex-resume_zh.md)：Rex server 重启后自动接回 wrapper 启动的会话。

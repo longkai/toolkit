@@ -3,11 +3,11 @@ FROM debian:stable
 LABEL org.opencontainers.image.description="Kennylong's toolkit\
 currently mainly for containers/k8s/networking etc."
 
-ARG CRANE_VERSION=0.20.1
-ARG CIRCTL_VERSION=1.30.1
-ARG NUSHELL_VERSION=0.116.1
-ARG CARAPACE_VERSION=1.0.4
-ARG STARSHIP_VERSION=1.20.1
+ARG CRANE_VERSION=0.22.1
+ARG CIRCTL_VERSION=1.37.0
+ARG NUSHELL_VERSION=0.117.0
+ARG CARAPACE_VERSION=1.8.5
+ARG STARSHIP_VERSION=1.27.0
 
 # fail the whole RUN layer on any failed command (bash for pipefail)
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]

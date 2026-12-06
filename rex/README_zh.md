@@ -21,6 +21,35 @@ rex config reload
 
 如果运行中的 app 还在用旧 keymap，在命令面板里执行 **Reload Config**（`Cmd+Shift+P`），或重启 Rex。
 
+## 升级
+
+server 可能是包管理器安装，也可能是 `/usr/local/bin/rex` 的 tarball 安装。
+Mac app 的 **Update Server** 只更新本机 bundled server，不会升级远程 host。
+检查通道、备份和重启步骤见 [升级 Rex Server](upgrade_zh.md)。
+
+在有本仓库 Nushell 配置的机器上，可以通过 SSH 安装、升级或重启远程 server：
+
+```nu
+rex server-upgrade <ssh-host> --dry-run      # 自动检测 package 或 tarball
+rex server-upgrade <ssh-host>                # stable 通道并重启
+rex server-upgrade <ssh-host> --method package
+rex server-upgrade <ssh-host> --method tarball
+rex server-upgrade <ssh-host> --no-restart   # 只升级，不重启
+rex server-restart <ssh-host>                # 只重启
+```
+
+`--method auto`（默认）检测到包安装时走包升级，否则回退到 tarball。package 模式
+运行官方 install.sh 时不加 `--tarball`，并重启用户级 systemd unit；tarball 模式
+使用 `/usr/local/bin/rex`。同一台机器不要混装：切到 package 后删除
+`/usr/local/bin/rex` 和 `rex-open`。
+
+这些命令走 SSH，不走 Rex client 连接：可以在还没装 Rex 的机器上直接安装，也能在
+远程 server 挂掉时使用；Mac app 的 Add Remote Host 仍然要求 server 已经在运行。
+升级命令默认会把 `~/.local/state/rex/servers` 备份到 `~/rex-backups`。
+重启会终止所有 session 里的程序，Rex 会按 resume 记录/规则恢复其中的程序；
+非交互执行加 `--yes`。请在目标 server 之外的普通终端里运行，不要在该 server 的
+Rex pane 里运行。这些命令不经过 Mac app 的 **Update Server**。
+
 ## 配置说明
 
 `init.lua` 只补充 Rex 默认值之外、且实际需要的绑定：
@@ -62,7 +91,7 @@ rex.bind("ctrl+cmd+=", "pane.balance")
 | `Cmd+1` … `Cmd+9` | 跳到第 N 个 tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个 tab |
 | `Shift+Cmd+]` / `Shift+Cmd+[` | 下一个 / 上一个 tab |
-| `Cmd+'` | 在最近两个 tab 之间切换 |
+| `Alt+Cmd+[` / `Alt+Cmd+]` | 在 pane/tab 历史中后退 / 前进 |
 | `Cmd+N` | 新建窗口 |
 | `Shift+Cmd+W` | 关闭窗口 |
 | `Ctrl+Cmd+F` | 全屏切换 |
@@ -70,6 +99,11 @@ rex.bind("ctrl+cmd+=", "pane.balance")
 | `Cmd+K` | Session picker |
 | `Cmd+R` | 刷新 sessions |
 | `Alt+Shift+Cmd+N` | 在指定 host 上新建 session |
+
+`Navigate Back`（`client.navigate.back`）回到之前所在的 pane，可跨 tab / session，连按可继续后退；
+`Navigate Forward`（`client.navigate.forward`）反向操作。preview.34 用这两个动作取代了旧的
+“Go to Recent”（`Cmd+'`）命令，当前版本没有两个最近 tab 之间的单键切换；需要先看清目标再跳时，
+用 `Cmd+P`（Go to Anything）。
 
 ### 滚动 / 查找 / 复制
 
@@ -84,6 +118,19 @@ rex.bind("ctrl+cmd+=", "pane.balance")
 | `Cmd+G` / `Shift+Cmd+G` | 下一个 / 上一个匹配（仅查找栏内） |
 | `Cmd+Y` | Quick Look 预览 |
 
+Copy mode 是 vi 风格，不是完整 Vim：`y` 只复制当前选区，所以要先选。
+`Shift+V` 再 `y` 等价于 Vim 的 `yy`，`Shift+D` 等价于 `y$`。
+
+| 按键 | 作用 |
+|---|---|
+| `v` / `Shift+V` / `Ctrl+V` | 字符 / 行 / 块选择 |
+| `Shift+D` | 从光标复制到行尾，不需要选区 |
+| `/pattern` 回车 | 光标跳到匹配处，不会自动选中 |
+| `y` / `Enter` | 复制选区并退出 copy mode |
+
+yank 写入客户端的系统剪贴板。Rex 没有默认粘贴键，用命令面板的 **Paste into Pane**，
+或把 `cmd+v` 绑到 `pane.paste`。
+
 ### App
 
 | 快捷键 | 作用 |
@@ -91,10 +138,14 @@ rex.bind("ctrl+cmd+=", "pane.balance")
 | `Shift+Cmd+P` | 命令面板 |
 | `Cmd+P` | Go to Anything |
 | `Shift+Cmd+G` | Go to Directory |
+| `Ctrl+Cmd+I` | Insert Path… |
 | `Cmd+,` | Settings |
 | `Cmd+/` | 侧栏开关 |
 | `Cmd+.` | Activity 开关 |
 | `Cmd+=` / `Cmd+-` / `Cmd+0` | 字号增大 / 减小 / 重置 |
+
+`Insert Path`（`Ctrl+Cmd+I`）从当前 pane 的目录开始，列表以文件为主；要插入目录路径就直接键入。
+`Go to Directory`（`Shift+Cmd+G`）是在新 tab 打开目录，不插入路径。
 
 全局 show/hide 用 app 自己的快捷键：`Cmd+Shift+P` → **Change Shortcut…** → **Toggle Visibility**。它不在 `init.lua` 里，因为 `rex.bind` 只在 Rex 前台时生效。
 
@@ -114,6 +165,49 @@ rex.bind("ctrl+cmd+h", "client.host.switch")
 rex.bind("ctrl+cmd+r", "client.config.reload")
 rex.bind("cmd+a", "pane.select_all")
 ```
+
+## 重启前的历史
+
+Rex server 重启会恢复 session 布局和工作目录；终端 scrollback 不会回放。
+Rex 1.0+ 会按 resume 记录/规则恢复程序，其他程序只回来一个 shell。
+用本目录的脚本保存和回放历史（需要 `bash` 和 `jq`）：
+
+```sh
+rex/history-capture.sh [SESSION]         # 重启前
+rex/history-replay.sh <dir> [SESSION]    # 重启后
+```
+
+`history-capture.sh` 会在 `${XDG_STATE_HOME:-~/.local/state}/rex/history` 下生成带时间戳的目录：
+
+- 每个 block 都有 `.txt` 和 `.html` 快照；
+- primary screen 上的 block（普通 shell、普通命令输出）额外生成 `.vt`，回放时能恢复完整
+  scrollback 和颜色；
+- alternate screen 的程序（vim、htop、Claude Code）不生成 `.vt`，因为把它们的转义序列
+  `cat` 回新 pane 会串屏。
+
+`history-replay.sh` 会为每个 capture 在后台开一个 tab，把内容 `cat` 进去。TUI 只回放文本快照；
+完整上下文用 `.html` 或 `claude --resume`。运行中的程序不会重启。
+
+## 设备间传文件
+
+**client → server**
+
+- 把 Finder 里的文件直接拖到 Rex pane 上，Rex 会传到 server，并把路径打进当前光标。
+- 或用命令面板（`Shift+Cmd+P`）里的 **Insert File…** / **Insert Photo…**；没有默认快捷键。
+- 文件落在 server 的 uploads 临时目录，会被清理；要保留就 `mv` 到项目目录。
+
+**server → client**
+
+- Quick Look（`Cmd+Y`）预览鼠标下的文件或 URL。如果能拉取远端路径，用 Quick Look 的分享按钮
+  保存；远端路径是否支持取决于 Rex app 和 server 版本。
+- 当前 app 没有通用的 **Download** action；可靠/批量传输用 `scp` / `rsync`：
+
+```sh
+scp devcloud:/path/to/file ~/Downloads/
+rsync -avP devcloud:/path/to/dir/ ~/Downloads/dir/
+```
+
+- 手机/浏览器：server 上 `python3 -m http.server 8000`，client 上 `rex forward open 8000`。
 
 ## 设置备份（macOS）
 
