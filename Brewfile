@@ -49,3 +49,4 @@ end
 brew "duf"
 brew "git-delta"
 brew "gitleaks"
+brew "dua-cli"
