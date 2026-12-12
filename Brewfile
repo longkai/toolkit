@@ -36,6 +36,11 @@ brew "procs"
 brew "ripgrep"
 # Cross-shell prompt for astronauts
 brew "starship"
+
+# --- Common casks (available on both macOS and Linux) ----------------------
+# Claude Code - official native CLI; this cask ships macOS and Linux builds.
+cask "claude-code@latest"
+
 # --- Platform-specific includes (do not edit below) ------------------------
 if OS.mac?
   macos = File.expand_path("Brewfile.macos", __dir__)
